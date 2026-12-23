@@ -1,0 +1,25 @@
+{
+  "name": "control-codex",
+  "metadata": {
+    "description": "Headless control of Codex desktop/CLI sessions from Claude Code."
+  },
+  "owner": {
+    "name": "Rob Vella",
+    "email": "rob@robvella.com"
+  },
+  "plugins": [
+    {
+      "name": "control-codex",
+      "displayName": "control-codex",
+      "source": "./control-codex",
+      "description": "Find, read, and nudge Codex sessions, and run a PR on-call loop over Codex workers.",
+      "author": {
+        "name": "Rob Vella",
+        "email": "rob@robvella.com"
+      },
+      "license": "MIT",
+      "keywords": ["codex", "sessions", "pr-oncall", "automation"],
+      "category": "productivity"
+    }
+  ]
+}

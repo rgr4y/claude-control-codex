@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# codexctl — headless control of Codex desktop/CLI sessions.
+# Read-only on Codex state except `send` (which uses `codex queue`).
+#
+#   codexctl find  <ref>            resolve to thread uuid + transcript path
+#   codexctl state <ref>            title, busy/idle, last activity, last reply
+#   codexctl msgs  <ref> [n=10]     last n user/assistant messages
+#   codexctl tools <ref> [n=10]     last n tool calls
+#   codexctl list  [cwd-substr] [n=20]   recent threads (optionally by project dir)
+#   codexctl send  <ref> <message>  queue a message; reports busy (queued) vs started
+#
+# <ref> = thread uuid, or short id = start of its last segment as shown by `list` (e.g. 931d)
+#       | PR number (e.g. 1249 or #1249, up to 6 digits) | chat title (exact, then substring)
+set -euo pipefail
+
+SESSIONS="${CODEX_HOME:-$HOME/.codex}/sessions"
+DB="${CODEX_HOME:-$HOME/.codex}/sqlite/codex.db"
+DAYS="${CODEXCTL_DAYS:-21}"   # how far back to search transcripts
+UUID_RE='[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+
+log() { printf '%s\n' "$*" >&2; }
+die() { log "codexctl: $*"; exit 1; }
+sql() { sqlite3 -readonly "$DB" "$1"; }
+esc() { printf '%s' "${1//\'/\'\'}"; }
+
+transcript_for_uuid() {
+  find "$SESSIONS" -name "*$1.jsonl" -print 2>/dev/null | head -1
+}
+
+# short id (prefix of the last uuid segment, or any suffix) -> unique thread_id; fails (status 1) on zero matches, dies on ambiguity
+suffix_match() {
+  local ids n
+  ids=$(sql "select distinct thread_id from local_thread_catalog where substr(thread_id,25) like '$(esc "$1")%' or thread_id like '%$(esc "$1")';")
+  n=$(printf '%s' "$ids" | grep -c . || true)
+  ((n == 1)) && { printf '%s\n' "$ids"; return 0; }
+  ((n > 1)) && die "'$1' matches $n threads — give more of the tail: $(printf '%s' "$ids" | tr '\n' ' ')"
+  return 1
+}
+
+short() { printf '%s' "${1##*-}"; }   # last uuid segment
+
+# resolve <ref> -> sets TID and F
+resolve() {
+  local ref="${1:-}" hit=""
+  [[ -n "$ref" ]] || die "missing <ref> (uuid tail, PR number, or chat title) — try --help"
+  ref="${ref#\#}"
+  if [[ "$ref" =~ ^$UUID_RE$ ]]; then
+    TID="$ref"
+  elif [[ "$ref" =~ ^[0-9a-f-]{4,}$ && ! "$ref" =~ ^[0-9]{1,6}$ ]] && TID=$(suffix_match "$ref"); then
+    : # uuid suffix (the tail is the unique part; the head is a timestamp and repeats)
+  elif [[ "$ref" =~ ^[0-9]{1,6}$ ]]; then
+    log "searching transcripts (last ${DAYS}d) for pull/$ref ..."
+    # newest-modified transcript that mentions the PR URL
+    hit=$(find "$SESSIONS" -name '*.jsonl' -mtime "-$DAYS" -print0 2>/dev/null \
+      | xargs -0 grep -lE "pull/$ref([^0-9]|$)" 2>/dev/null \
+      | xargs -I{} stat -f '%m %N' {} 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2- || true)
+    if [[ -n "$hit" ]]; then
+      TID=$(basename "$hit" .jsonl | grep -oE "$UUID_RE\$")
+    else
+      TID=$(suffix_match "$ref") || die "no PR #$ref in transcripts and no thread with short id $ref"
+      log "no PR #$ref — using thread with short id $ref"
+    fi
+  else
+    TID=$(sql "select thread_id from local_thread_catalog where display_title='$(esc "$ref")' and missing_candidate=0 order by source_recency_at desc limit 1;")
+    [[ -n "$TID" ]] || TID=$(sql "select thread_id from local_thread_catalog where display_title like '%$(esc "$ref")%' and missing_candidate=0 order by source_recency_at desc limit 1;")
+    [[ -n "$TID" ]] || die "no thread titled like '$ref'"
+  fi
+  F=$(transcript_for_uuid "$TID")
+  [[ -n "$F" ]] || die "thread $TID has no transcript under $SESSIONS"
+}
+
+title() { sql "select display_title from local_thread_catalog where thread_id='$TID' limit 1;"; }
+busy()  { [[ -n "$(sql "select 1 from active_chat_turns where thread_id='$TID' limit 1;")" ]]; }
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  find)
+    resolve "$@"
+    printf '%s\t%s\t%s\n' "$TID" "$(title)" "$F"
+    ;;
+  state)
+    resolve "$@"
+    echo "thread:   $(short "$TID")  ($TID)"
+    echo "title:    $(title)"
+    echo "status:   $(busy && echo BUSY || echo idle)"
+    echo "last act: $(tail -1 "$F" | jq -r .timestamp)"
+    echo "file:     $F"
+    echo "--- last reply ---"
+    jq -rs 'map(select(.type=="event_msg" and .payload.type=="task_complete")) | last // empty
+            | "\(.timestamp)\n\(.payload.last_agent_message // "")"' "$F" | head -c 1500; echo
+    ;;
+  msgs)
+    resolve "${1:-}"
+    jq -r 'select(.type=="response_item" and .payload.type=="message" and .payload.role!="developer")
+           | "[\(.timestamp[11:19])] \(.payload.role): \([.payload.content[]?.text // empty]|join(" ")[0:400])"' "$F" | tail -n "${2:-10}"
+    ;;
+  tools)
+    resolve "${1:-}"
+    jq -r 'select(.type=="response_item" and (.payload.type|test("function_call$|custom_tool_call$")))
+           | "[\(.timestamp[11:19])] \(.payload.name) \((.payload.arguments // .payload.input // "")|tostring|.[0:160])"' "$F" | tail -n "${2:-10}"
+    ;;
+  list)
+    where="missing_candidate=0"
+    [[ -n "${1:-}" ]] && where="$where and cwd like '%$(esc "$1")%'"
+    sql "select thread_id, datetime(source_recency_at,'unixepoch','localtime'), display_title
+         from local_thread_catalog where $where order by source_recency_at desc limit ${2:-20};" \
+      | while IFS='|' read -r t ts ti; do
+          b=$( [[ -n "$(sql "select 1 from active_chat_turns where thread_id='$t' limit 1;")" ]] && echo BUSY || echo idle)
+          printf '%-12s  %s  %-4s  %s\n' "$(short "$t")" "$ts" "$b" "$ti"
+        done
+    ;;
+  send)
+    resolve "${1:-}"; msg="${2:?message required}"
+    was_busy=0; busy && was_busy=1
+    log "sending to $(title) [$TID] ($( ((was_busy)) && echo 'BUSY — will queue behind current turn' || echo idle))"
+    timeout 60 codex queue --thread "$TID" --message "$msg" >&2
+    if ((was_busy)); then
+      log "queued; it runs when the current turn ends (not visible in transcript until then)"
+      exit 0
+    fi
+    # idle: confirm the app picked it up and started a turn (max ~20s)
+    for _ in $(seq 1 10); do
+      sleep 2
+      if busy; then log "delivered: turn started"; exit 0; fi
+    done
+    log "WARN: no turn started within 20s — check the app (is it running?)"
+    exit 2
+    ;;
+  ""|-h|--help|help)
+    sed -n '2,/^set /p' "$0" | grep "^#" | sed 's/^# \{0,1\}//'
+    ;;
+  *) die "unknown command '$cmd' (try --help)";;
+esac
