@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # codexctl — headless control of Codex desktop/CLI sessions.
-# Read-only on Codex state except `send` (which uses `codex queue`).
+# Read-only on Codex state except `send` and `deliver`.
 #
 #   codexctl find  <ref>            resolve to thread uuid + transcript path
 #   codexctl state <ref>            title, busy/idle, last activity, last reply
@@ -8,6 +8,12 @@
 #   codexctl tools <ref> [n=10]     last n tool calls
 #   codexctl list  [cwd-substr] [n=20]   recent threads (optionally by project dir)
 #   codexctl send  <ref> <message>  queue a message; reports busy (queued) vs started
+#
+#   codexctl deliver <uuid|short id|exact title> --wake|--context <text> [--from-current] [--resume-closed]
+#   codexctl deliver <ref> --check <clientId>    look up receipt without resending
+#     --from-current includes the sending Codex thread ID from CODEX_THREAD_ID.
+#     JSON receipt. Exit 0 verified, 2 pending/uncertain (do not resend), 1 rejected.
+#     Only use --resume-closed for a known closed session, never based on notLoaded alone.
 #
 # <ref> = thread uuid, or short id = start of its last segment as shown by `list` (e.g. 931d)
 #       | PR number (e.g. 1249 or #1249, up to 6 digits) | chat title (exact, then substring)
@@ -23,6 +29,34 @@ die() { log "codexctl: $*"; exit 1; }
 sql() { sqlite3 -readonly "$DB" "$1"; }
 esc() { printf '%s' "${1//\'/\'\'}"; }
 
+# Desktop omits attached side chats from local_thread_catalog. Supplement it
+# only when a compatible local state DB exists; never create or update one.
+catalog() {
+  local state version newest=-1 attach="" extra=""
+  for state in "${CODEX_HOME:-$HOME/.codex}"/state_[0-9]*.sqlite; do
+    [[ -f "$state" && "$state" =~ /state_([0-9]+)\.sqlite$ ]] || continue
+    version=${BASH_REMATCH[1]}
+    (( 10#$version > newest )) || continue
+    sqlite3 -readonly "$state" 'select id, name, title, cwd, recency_at, archived,
+      attached_thread_parent_id from threads limit 0;' 2>/dev/null || continue
+    newest=$((10#$version))
+    attach="ATTACH DATABASE '$(esc "$state")' AS local_state;"
+    extra="UNION ALL
+      select id, coalesce(nullif(name,''),nullif(title,''),'Side chat'), cwd,
+             recency_at, 0, attached_thread_parent_id
+      from local_state.threads as side
+      where attached_thread_parent_id is not null and archived=0
+        and not exists (select 1 from local_thread_catalog
+                        where thread_id=side.id and missing_candidate=0)"
+  done
+  sql "$attach
+    with catalog(thread_id, display_title, cwd, source_recency_at, missing_candidate, parent_id) as (
+      select thread_id, display_title, cwd, source_recency_at, missing_candidate, null
+      from local_thread_catalog
+      $extra
+    ) $1"
+}
+
 transcript_for_uuid() {
   find "$SESSIONS" -name "*$1.jsonl" -print 2>/dev/null | head -1
 }
@@ -30,7 +64,7 @@ transcript_for_uuid() {
 # short id (prefix of the last uuid segment, or any suffix) -> unique thread_id; fails (status 1) on zero matches, dies on ambiguity
 suffix_match() {
   local ids n
-  ids=$(sql "select distinct thread_id from local_thread_catalog where substr(thread_id,25) like '$(esc "$1")%' or thread_id like '%$(esc "$1")';")
+  ids=$(catalog "select distinct thread_id from catalog where substr(thread_id,25) like '$(esc "$1")%' or thread_id like '%$(esc "$1")';")
   n=$(printf '%s' "$ids" | grep -c . || true)
   ((n == 1)) && { printf '%s\n' "$ids"; return 0; }
   ((n > 1)) && die "'$1' matches $n threads — give more of the tail: $(printf '%s' "$ids" | tr '\n' ' ')"
@@ -61,19 +95,37 @@ resolve() {
       log "no PR #$ref — using thread with short id $ref"
     fi
   else
-    TID=$(sql "select thread_id from local_thread_catalog where display_title='$(esc "$ref")' and missing_candidate=0 order by source_recency_at desc limit 1;")
-    [[ -n "$TID" ]] || TID=$(sql "select thread_id from local_thread_catalog where display_title like '%$(esc "$ref")%' and missing_candidate=0 order by source_recency_at desc limit 1;")
+    TID=$(catalog "select thread_id from catalog where display_title='$(esc "$ref")' and missing_candidate=0 order by source_recency_at desc limit 1;")
+    [[ -n "$TID" ]] || TID=$(catalog "select thread_id from catalog where display_title like '%$(esc "$ref")%' and missing_candidate=0 order by source_recency_at desc limit 1;")
     [[ -n "$TID" ]] || die "no thread titled like '$ref'"
   fi
   F=$(transcript_for_uuid "$TID")
   [[ -n "$F" ]] || die "thread $TID has no transcript under $SESSIONS"
 }
 
-title() { sql "select display_title from local_thread_catalog where thread_id='$TID' limit 1;"; }
+title() { catalog "select display_title from catalog where thread_id='$TID' limit 1;"; }
 busy()  { [[ -n "$(sql "select 1 from active_chat_turns where thread_id='$TID' limit 1;")" ]]; }
 
 cmd="${1:-}"; shift || true
 case "$cmd" in
+  deliver)
+    ref="${1:?expected thread UUID, short ID or exact title}"; shift
+    if [[ "$ref" =~ ^$UUID_RE$ ]]; then
+      TID=$ref
+    elif [[ "$ref" =~ ^[0-9a-f-]{4,}$ ]] && TID=$(suffix_match "$ref"); then
+      :
+    else
+      TID=$(catalog "select distinct thread_id from catalog where display_title='$(esc "$ref")' and missing_candidate=0;")
+      [[ "$TID" =~ ^$UUID_RE$ ]] || die "missing or ambiguous title; use an exact thread UUID"
+    fi
+    # GUI launchers may omit pyenv shims from PATH.
+    for interpreter in "${CODEXCTL_PYTHON:-python3}" "$HOME/.pyenv/shims/python3"; do
+      if "$interpreter" -c 'from websockets.sync.client import unix_connect' 2>/dev/null; then
+        exec "$interpreter" "$(dirname "$0")/deliver.py" "$TID" "$@"
+      fi
+    done
+    die "deliver needs Python 3.10+ with websockets >= 12; set CODEXCTL_PYTHON"
+    ;;
   find)
     resolve "$@"
     printf '%s\t%s\t%s\n' "$TID" "$(title)" "$F"
@@ -102,8 +154,11 @@ case "$cmd" in
   list)
     where="missing_candidate=0"
     [[ -n "${1:-}" ]] && where="$where and cwd like '%$(esc "$1")%'"
-    sql "select thread_id, datetime(source_recency_at,'unixepoch','localtime'), display_title
-         from local_thread_catalog where $where order by source_recency_at desc limit ${2:-20};" \
+    [[ "${2:-20}" =~ ^[0-9]+$ ]] || die "list limit must be a non-negative integer"
+    catalog "select thread_id, datetime(source_recency_at,'unixepoch','localtime'),
+                case when parent_id is null then display_title
+                     else display_title || '  [side of ' || substr(parent_id,25) || ']' end
+         from catalog where $where order by source_recency_at desc limit ${2:-20};" \
       | while IFS='|' read -r t ts ti; do
           b=$( [[ -n "$(sql "select 1 from active_chat_turns where thread_id='$t' limit 1;")" ]] && echo BUSY || echo idle)
           printf '%-12s  %s  %-4s  %s\n' "$(short "$t")" "$ts" "$b" "$ti"
