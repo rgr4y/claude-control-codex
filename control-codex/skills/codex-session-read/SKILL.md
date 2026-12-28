@@ -30,7 +30,7 @@ basename "$f" .jsonl | grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 # by title / project
 sqlite3 -readonly ~/.codex/sqlite/codex.db \
   "select thread_id, display_title, datetime(source_updated_at,'unixepoch')
-   from local_thread_catalog where cwd like '%notarydash-v2%' and missing_candidate=0
+   from local_thread_catalog where cwd like '%my-project%' and missing_candidate=0
    order by source_recency_at desc limit 20;"
 ```
 

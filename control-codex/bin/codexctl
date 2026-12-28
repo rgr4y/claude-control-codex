@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # codexctl — headless control of Codex desktop/CLI sessions.
-# Read-only on Codex state except `send` and `deliver`.
+# Read-only on Codex state except `send`, `deliver`, `run`, and `interrupt`.
 #
 #   codexctl find  <ref>            resolve to thread uuid + transcript path
 #   codexctl state <ref>            title, busy/idle, last activity, last reply
@@ -15,9 +15,19 @@
 #     JSON receipt. Exit 0 verified, 2 pending/uncertain (do not resend), 1 rejected.
 #     Only use --resume-closed for a known closed session, never based on notLoaded alone.
 #
+#   codexctl run --cwd DIR --sandbox read-only|workspace-write --approval never
+#                [--output-schema FILE] [--socket PATH]      new thread + turn; prompt on stdin
+#   codexctl watch THREAD_ID TURN_ID [--socket PATH]         reattach to a running or finished turn
+#   codexctl interrupt THREAD_ID TURN_ID [--socket PATH]     exit 0, also if the turn already ended
+#     JSONL on stdout: accepted, progress, alive, completed. Exit 0 only if status is completed
+#     (interrupt: {"type":"interrupted"}). SIGTERM/SIGINT to run/watch interrupts the turn;
+#     killing the client any other way leaves it running for `watch`.
+#
 # <ref> = thread uuid, or short id = start of its last segment as shown by `list` (e.g. 931d)
 #       | PR number (e.g. 1249 or #1249, up to 6 digits) | chat title (exact, then substring)
 set -euo pipefail
+
+HERE=$(dirname "$(readlink -f "$0")")   # npm runs this through a symlink
 
 SESSIONS="${CODEX_HOME:-$HOME/.codex}/sessions"
 DB="${CODEX_HOME:-$HOME/.codex}/sqlite/codex.db"
@@ -106,6 +116,24 @@ resolve() {
 title() { catalog "select display_title from catalog where thread_id='$TID' limit 1;"; }
 busy()  { [[ -n "$(sql "select 1 from active_chat_turns where thread_id='$TID' limit 1;")" ]]; }
 
+# exec a Python helper beside this script; returns 1 if no suitable interpreter exists.
+# GUI launchers may omit pyenv shims from PATH.
+python_helper() {
+  local interpreter
+  for interpreter in "${CODEXCTL_PYTHON:-python3}" "$HOME/.pyenv/shims/python3"; do
+    if "$interpreter" -c 'from websockets.sync.client import unix_connect' 2>/dev/null; then
+      exec "$interpreter" "$HERE/$1" "${@:2}"
+    fi
+  done
+  # Otherwise let uv build an environment. Exec its Python directly: a uv parent
+  # process would come between callers and the signals they send.
+  if command -v uv >/dev/null && uv sync --quiet --script "$HERE/deliver.py" >&2 \
+    && interpreter=$(uv python find --script "$HERE/deliver.py"); then
+    exec "$interpreter" "$HERE/$1" "${@:2}"
+  fi
+  return 1
+}
+
 cmd="${1:-}"; shift || true
 case "$cmd" in
   deliver)
@@ -118,13 +146,12 @@ case "$cmd" in
       TID=$(catalog "select distinct thread_id from catalog where display_title='$(esc "$ref")' and missing_candidate=0;")
       [[ "$TID" =~ ^$UUID_RE$ ]] || die "missing or ambiguous title; use an exact thread UUID"
     fi
-    # GUI launchers may omit pyenv shims from PATH.
-    for interpreter in "${CODEXCTL_PYTHON:-python3}" "$HOME/.pyenv/shims/python3"; do
-      if "$interpreter" -c 'from websockets.sync.client import unix_connect' 2>/dev/null; then
-        exec "$interpreter" "$(dirname "$0")/deliver.py" "$TID" "$@"
-      fi
-    done
-    die "deliver needs Python 3.10+ with websockets >= 12; set CODEXCTL_PYTHON"
+    python_helper deliver.py "$TID" "$@" || die "deliver needs Python 3.10+ with websockets >= 12; install uv or set CODEXCTL_PYTHON"
+    ;;
+  run|watch|interrupt)
+    python_helper jobs.py "$cmd" "$@" || true
+    echo '{"type":"completed","status":"failed","output":"","error":"codexctl needs Python 3.10+ with websockets >= 12","retryable":false}'
+    die "$cmd needs Python 3.10+ with websockets >= 12; install uv or set CODEXCTL_PYTHON"
     ;;
   find)
     resolve "$@"

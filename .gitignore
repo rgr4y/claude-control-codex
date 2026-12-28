@@ -1,2 +1,6 @@
 .DS_Store
 __pycache__/
+.ruff_cache/
+node_modules/
+# Local work log
+PROGRESS.md

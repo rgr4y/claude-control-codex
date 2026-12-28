@@ -1,7 +1,7 @@
 {
   "name": "control-codex",
   "displayName": "control-codex",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Find, read, and nudge Codex desktop/CLI sessions headlessly, and run a PR on-call loop over Codex workers.",
   "author": {
     "name": "Rob Vella",

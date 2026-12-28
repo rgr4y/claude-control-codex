@@ -1,3 +1,7 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["websockets>=12"]
+# ///
 """Local Codex queue and context client. Requires Python 3.10+ and websockets >= 12."""
 import argparse
 from contextlib import ExitStack
@@ -11,7 +15,8 @@ from uuid import UUID, uuid4
 from websockets.sync.client import unix_connect
 
 
-def connect(stack, path):
+def connect(stack, path, on_message=None):
+    """Return call(method, **params); on_message(ws, msg) sees everything that is not the reply."""
     ws = stack.enter_context(unix_connect(str(path), uri='ws://localhost/',
                                           open_timeout=4, close_timeout=1, max_size=16 << 20))
 
@@ -25,7 +30,10 @@ def connect(stack, path):
                 if 'error' in msg:
                     raise RuntimeError(msg['error']['message'])
                 return msg['result']
+            if on_message:
+                on_message(ws, msg)
 
+    call.ws = ws
     call('initialize', clientInfo=dict(name='codexctl', version='1.0'),
          capabilities=dict(experimentalApi=True))
     ws.send(json.dumps(dict(method='initialized')))

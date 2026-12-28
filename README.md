@@ -19,7 +19,7 @@ Claude Code plugin for headless control of Codex desktop/CLI sessions.
 
 ## Helper
 
-`control-codex/bin/codexctl` provides `find`, `state`, `msgs`, `tools`, `list`, `send`, and `deliver`. The base helper uses `sqlite3`, `jq`, and the `codex` CLI. Delivery uses Python 3.10+ with `websockets>=12` and a reachable local Codex app-server owner.
+`control-codex/bin/codexctl` provides `find`, `state`, `msgs`, `tools`, `list`, `send`, `deliver`, `run`, `watch`, and `interrupt`. The base helper uses `sqlite3`, `jq`, and the `codex` CLI. `deliver`, `run`, `watch`, and `interrupt` use Python 3.10+ with `websockets>=12` and a reachable local Codex app-server owner. If no Python with `websockets` is found and `uv` is installed, `codexctl` sets one up with it.
 
 Run this from the sending Codex session to queue a message for another local thread.
 
@@ -30,3 +30,21 @@ codexctl deliver '<target UUID, short ID, or exact title>' --from-current --wake
 `--from-current` reads `CODEX_THREAD_ID` from the caller's environment, includes it above the message in the recipient's transcript, and returns it as `senderThreadId` in the initial JSON receipt. This is local message attribution.
 
 Use `--context` in place of `--wake` to save context on an idle, loaded thread without starting a turn. If delivery returns exit 2, use `codexctl deliver '<target>' --check '<clientId>'` to look up the receipt without sending again.
+
+### Install as a package
+
+```sh
+npm install github:rgr4y/claude-control-codex#v1.1.0
+```
+
+This links `codexctl` into `node_modules/.bin`.
+
+### Headless turns for job runners
+
+```sh
+echo 'Prompt' | codexctl run --cwd DIR --sandbox read-only --approval never
+codexctl watch THREAD_ID TURN_ID
+codexctl interrupt THREAD_ID TURN_ID
+```
+
+`run` starts a new thread and turn, and `watch` reattaches to one. Both print one JSON event per line: `accepted`, `progress`, `alive`, `completed`. SIGTERM or SIGINT interrupts the turn; if the client dies any other way, the turn keeps running and `watch` can pick it up. Approval requests are declined. `run` refuses to start the turn if the server did not apply the requested sandbox, approval policy and directory.
