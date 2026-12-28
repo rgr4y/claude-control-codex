@@ -1,7 +1,6 @@
 {
-  "name": "control-codex",
-  "version": "1.1.0",
-  "private": true,
+  "name": "codex-control",
+  "version": "1.1.1",
   "description": "codexctl: headless control of Codex desktop and CLI sessions.",
   "license": "MIT",
   "author": "Rob Vella <me@robvella.com>",
@@ -13,7 +12,8 @@
     "codexctl": "control-codex/bin/codexctl"
   },
   "files": [
-    "control-codex/bin"
+    "control-codex/bin/codexctl",
+    "control-codex/bin/*.py"
   ],
   "os": [
     "darwin",

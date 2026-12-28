@@ -34,7 +34,7 @@ Use `--context` in place of `--wake` to save context on an idle, loaded thread w
 ### Install as a package
 
 ```sh
-npm install github:rgr4y/claude-control-codex#v1.1.0
+npm install codex-control
 ```
 
 This links `codexctl` into `node_modules/.bin`.
