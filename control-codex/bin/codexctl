@@ -27,7 +27,7 @@
 #       | PR number (e.g. 1249 or #1249, up to 6 digits) | chat title (exact, then substring)
 set -euo pipefail
 
-HERE=$(dirname "$(readlink -f "$0")")   # npm runs this through a symlink
+HERE=$(dirname "$(readlink -f "$0")")   # may be run through a symlink
 
 SESSIONS="${CODEX_HOME:-$HOME/.codex}/sessions"
 DB="${CODEX_HOME:-$HOME/.codex}/sqlite/codex.db"

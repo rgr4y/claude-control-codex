@@ -34,10 +34,10 @@ Use `--context` in place of `--wake` to save context on an idle, loaded thread w
 ### Install as a package
 
 ```sh
-npm install codex-control
+uv tool install codex-control   # or: pipx install codex-control
 ```
 
-This links `codexctl` into `node_modules/.bin`.
+This puts `codexctl` on your `PATH`, with `websockets` included. `sqlite3`, `jq`, and the `codex` CLI still come from your system.
 
 ### Headless turns for job runners
 
@@ -48,3 +48,13 @@ codexctl interrupt THREAD_ID TURN_ID
 ```
 
 `run` starts a new thread and turn, and `watch` reattaches to one. Both print one JSON event per line: `accepted`, `progress`, `alive`, `completed`. SIGTERM or SIGINT interrupts the turn; if the client dies any other way, the turn keeps running and `watch` can pick it up. Approval requests are declined. `run` refuses to start the turn if the server did not apply the requested sandbox, approval policy and directory.
+
+## Release
+
+Bump `version` in `control-codex/.claude-plugin/plugin.json` (the package reads it from there), commit, then push a matching tag:
+
+```sh
+git tag v1.1.2 && git push origin main v1.1.2
+```
+
+`.github/workflows/publish.yml` tests, builds, and publishes to PyPI through trusted publishing.

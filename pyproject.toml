@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "codex-control"
+dynamic = ["version"]
+description = "codexctl: headless control of Codex desktop and CLI sessions."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Rob Vella", email = "me@robvella.com" }]
+requires-python = ">=3.10"
+dependencies = ["websockets>=12"]
+keywords = ["codex", "sessions", "automation"]
+classifiers = [
+  "Environment :: Console",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+]
+
+[project.urls]
+Repository = "https://github.com/rgr4y/claude-control-codex"
+
+[project.scripts]
+codexctl = "codex_control:main"
+
+# The plugin manifest holds the only copy of the version.
+[tool.hatch.version]
+path = "control-codex/.claude-plugin/plugin.json"
+pattern = '"version": "(?P<version>[^"]+)"'
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/codex_control"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"control-codex/bin/codexctl" = "codex_control/bin/codexctl"
+"control-codex/bin/deliver.py" = "codex_control/bin/deliver.py"
+"control-codex/bin/jobs.py" = "codex_control/bin/jobs.py"
