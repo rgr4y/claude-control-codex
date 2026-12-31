@@ -39,6 +39,8 @@ uv tool install codex-control   # or: pipx install codex-control
 
 This puts `codexctl` on your `PATH`, with `websockets` included. `sqlite3`, `jq`, and the `codex` CLI still come from your system.
 
+For Node projects, `npm install codex-control` links `codexctl` into `node_modules/.bin`.
+
 ### Headless turns for job runners
 
 ```sh
@@ -51,10 +53,10 @@ codexctl interrupt THREAD_ID TURN_ID
 
 ## Release
 
-Bump `version` in `control-codex/.claude-plugin/plugin.json` (the package reads it from there), commit, then push a matching tag:
+Bump `version` in `control-codex/.claude-plugin/plugin.json` (the PyPI package reads it from there) and in `package.json`, commit, then push a matching tag:
 
 ```sh
 git tag v1.1.2 && git push origin main v1.1.2
 ```
 
-`.github/workflows/publish.yml` tests, builds, and publishes to PyPI through trusted publishing.
+`.github/workflows/publish.yml` tests, builds, and publishes to PyPI through trusted publishing. npm is separate: run `npm publish`.

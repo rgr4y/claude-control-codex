@@ -26,7 +26,7 @@ Repository = "https://github.com/rgr4y/claude-control-codex"
 [project.scripts]
 codexctl = "codex_control:main"
 
-# The plugin manifest holds the only copy of the version.
+# Read from the plugin manifest. package.json has its own copy; publish.yml checks they match.
 [tool.hatch.version]
 path = "control-codex/.claude-plugin/plugin.json"
 pattern = '"version": "(?P<version>[^"]+)"'

@@ -14,11 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Check that the tag matches the plugin version
+      - name: Check that the tag matches the plugin and npm versions
         run: |
           version=$(jq -r .version control-codex/.claude-plugin/plugin.json)
           echo "tag=$GITHUB_REF_NAME version=$version"
           test "$GITHUB_REF_NAME" = "v$version"
+          test "$(jq -r .version package.json)" = "$version"
       - name: Test
         run: uv run --no-project --with 'websockets>=12' python -m unittest discover -s control-codex/tests -v
       - run: uv build
